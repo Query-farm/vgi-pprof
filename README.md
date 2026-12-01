@@ -1,8 +1,23 @@
 <p align="center">
-  <img src="docs/vgi-logo.png" alt="Query.Farm VGI" width="180">
+  <a href="https://query.farm">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://query.farm/media-kit/logo/wordmark-dark.svg">
+      <img src="https://query.farm/media-kit/logo/wordmark-light.svg" alt="Query.Farm" width="300">
+    </picture>
+  </a>
 </p>
 
-# vgi-pprof
+<h1 align="center">vgi-pprof</h1>
+
+<p align="center">
+  <a href="https://github.com/Query-farm/vgi-pprof/actions/workflows/ci.yml"><img src="https://github.com/Query-farm/vgi-pprof/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/Query-farm/vgi-pprof/releases/latest"><img src="https://img.shields.io/github/v/release/Query-farm/vgi-pprof?sort=semver&color=45632F" alt="Latest release"></a>
+  <a href="https://query.farm/products/orchard/connectors/pprof/"><img src="https://img.shields.io/badge/docs-Orchard-D9A441" alt="Documentation on Orchard"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <a href="https://query.farm/vgi/"><img src="https://query.farm/media-kit/shields/vgi-worker.svg" alt="vgi worker: query.farm" height="20"></a>
+</p>
+
+<p align="center"><b>vgi-pprof</b> · a <a href="https://query.farm/vgi/">VGI</a> worker by <a href="https://query.farm">Query.Farm</a></p>
 
 A [VGI](https://query.farm) worker that decodes **pprof** profiles — the gzip-wrapped
 `profile.proto` produced by Go, `gperftools`, [Parca](https://www.parca.dev/),
@@ -10,172 +25,72 @@ A [VGI](https://query.farm) worker that decodes **pprof** profiles — the gzip-
 rows, so SRE and performance teams can **bulk-diff profiles in SQL** and wire CI
 performance-regression gates.
 
-`go tool pprof` is interactive and single-file; there is no way to load 500 profiles and ask
-*"which function regressed across this deploy?"*. **This is that.** It complements Query Farm's
-Pyroscope extension (which pushes the inverse direction) and feeds
-[`vgi-symbols`](https://query.farm) the `build_id` of unsymbolized native frames.
-
-The worker speaks VGI protocol vgi.v3 (3.3), so it requires haybarn 2.0 and its
-community `vgi` extension; haybarn 1.5 cannot attach it.
-
-```sql
-INSTALL vgi FROM community; LOAD vgi;
-ATTACH 'pprof' (TYPE vgi, LOCATION 'github-auto://Query-farm/vgi-pprof@v0.5.0');
-SET search_path = 'pprof.main';
-
--- top self-time functions across a directory of your CPU profiles: the source
--- may be a path, a glob, a list of paths, or inline BLOB bytes
--- (value[2] is cpu/nanoseconds; value[1] is samples/count — see pprof.meta)
-SELECT frame[1].function AS fn, sum(value[2]) AS cpu_ns
-FROM pprof.stacks('/profiles/*.pb.gz')
-WHERE error IS NULL
-GROUP BY 1 ORDER BY 2 DESC LIMIT 20;
-
--- regression diff: candidate build vs baseline
-WITH base AS (
-  SELECT frame[1].function AS fn, sum(value[2]) AS ns
-  FROM pprof.stacks('baseline.pb.gz') WHERE error IS NULL GROUP BY 1),
-cand AS (
-  SELECT frame[1].function AS fn, sum(value[2]) AS ns
-  FROM pprof.stacks('candidate.pb.gz') WHERE error IS NULL GROUP BY 1)
-SELECT cand.fn, cand.ns - COALESCE(base.ns, 0) AS delta
-FROM cand LEFT JOIN base USING (fn) ORDER BY delta DESC;
-
--- symbolization hand-off: hottest unsymbolized leaf addresses as
--- (binary, build_id, offset-in-binary), joining samples → locations → mappings
-SELECT m.filename AS binary_path, m.build_id,
-       printf('0x%x', l.address - m.memory_start + m.file_offset) AS binary_offset,
-       sum(s.value[2]) AS cpu_ns
-FROM pprof.samples('native.pb.gz') s
-JOIN pprof.locations('native.pb.gz') l ON l.location_id = s.location_ids[1]
-JOIN pprof.mappings('native.pb.gz') m ON m.mapping_id = l.mapping_id
-WHERE s.error IS NULL
-GROUP BY ALL ORDER BY cpu_ns DESC, binary_offset;
-```
+<p align="center">
+  <a href="https://query.farm/products/orchard/connectors/pprof/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://query.farm/media-kit/products/orchard/orchard-banner-dark.png">
+      <img src="https://query.farm/media-kit/products/orchard/orchard-banner-light.png" alt="Documentation and hosting on Orchard: every function and table with runnable examples; run it yourself or let Query.Farm host it" width="640">
+    </picture>
+  </a>
+</p>
 
 ## Quick start
 
-Every [GitHub release](https://github.com/Query-farm/vgi-pprof/releases) ships a prebuilt worker binary. The `vgi` extension downloads the one for your platform, checks its SHA-256 and caches it, so there is nothing to install besides DuckDB:
-
 ```sql
-INSTALL vgi FROM community;
-LOAD vgi;
+SET allow_extension_repositories = 'allowed';
 
-ATTACH 'pprof' AS pprof (TYPE vgi, LOCATION 'github-auto://Query-farm/vgi-pprof@v0.5.0');
+CREATE EXTENSION REPOSITORY IF NOT EXISTS query_farm
+    WITH PREFIX 'https://duckdb-extensions.query.farm';
 
--- Top self-time functions in a CPU profile. This one is a tiny sample Go CPU
--- profile passed inline as bytes, so it runs anywhere; pass a file path, a glob
--- such as '/profiles/*.pb.gz', or a list of paths for your own profiles.
-SELECT frame[1].function AS fn, sum(value[2]) AS cpu_ns FROM pprof.main.stacks(from_base64('H4sIAAAAAAAA/yzQPU7rQBAH8Lcfjidr63kUIbAokOXKchFLW3EECgpqKoyJQkTiXWUT0U7HBRAtCCGgocgN0nMFKigouATaFc1/Zn4z1SgJDLmSIFCOUiUEZ3iAdPPyf5SA30W4vdvwfQSGRMRzoi2vokNWZsCQ5fRAvPR3aZkB9/AYgONumYHw8BRAYF1mID08B5AY1woYDvJBEVeqVsARciiG1U6tQKDKVTGsqlqBxCRPirSK9D8du3Zh5xOno86s+5UWnV3rpG974yad6S+cHjVrt2zmpmvnzfmsb1pr9XDRzvqxDx2Hdmr+7Nosr3Ts01sa7NKsjo2xWoXJtks30RDKeGqOiF43X/ff73sndPvzIU7D687o7VNa8RsAAP//CRIJN04BAAA=')) WHERE error IS NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 20;
+INSTALL vgi FROM query_farm;
+LOAD vgi FROM query_farm;
 
--- Look up which value slot holds CPU time for a Go CPU profile (and in what unit).
-SELECT value_index, sample_type, unit FROM pprof.main.sample_type_guide WHERE producer = 'Go' AND profile_kind = 'cpu' ORDER BY value_index;
+ATTACH 'pprof' AS pprof (
+  TYPE vgi,
+  LOCATION 'github-auto://Query-farm/vgi-pprof'
+);
+
+-- A heap profile's sample value types, sampling period, and duration.
+SELECT sample_types, period, duration_nanos
+FROM pprof.main.meta(
+  from_base64(
+    'H4sIAAAAAAAA/zyMMU6EQBSGndlh9+0A+rKJES0MUhEKSV4sLI2VZ7DRAUeDIhCBwu7dRGNl6w3sPYaF1zAMxmbyzf++fFqBQKkVLFBpBZ7jJarNNkgQG7hhPkuZ9w8QBDKzjJg/Zbo6FckOCBQRv7JMpkiQ7IKchjc3LPAkUSDxKNMgECKI16nONEjUkY799DDTsMAgCmI/Jdqi0NR1W161xb0th568sh2bgfx57TtTWvKK58H2FFbN2Nt/05+/s7LJx/4pr9vS1HlRNbnpOlo/mqo5nh5aObxrKXTg4mawBI6mQ/AnP9jz8ZY8V71gfv/4fvn52rtUEKK6Zo675W8AAAD//wt6pw46AQAA'
+  )
+)
+WHERE error IS NULL;
+
+-- Look up which value slot holds CPU time for a Go CPU profile (and in what
+-- unit).
+SELECT value_index, sample_type, unit
+FROM pprof.main.sample_type_guide
+WHERE producer = 'Go' AND profile_kind = 'cpu'
+ORDER BY value_index;
+
+-- Inspect the per-sample labels (e.g. a heap profile's size_class tag)
+-- carried alongside the values.
+SELECT sample_id, labels, value
+FROM pprof.main.samples(
+  from_base64(
+    'H4sIAAAAAAAA/yyNMU7DQBBF2ckaxuugjNJgpbJcWSkIGiEELRVnoAn2skEgy468ThBUcxNaWm4Q0XIMCq6BvEn1Zt7X1zcaFYHROCI9nSKgIiESEZhpjOh4RoMRgVRkB8XJtconqEilshPIh3KTTxAG8R0EUDw3qAhTzOLicW4QyKQmSwrkIz4t67q1y7Z6cbb3HNl20/Sc7K1fl9ZxVL31zrPxz+9uaevSe9aXFzdXnCx8t114121dx+M9zwM4PnxPLdPhbNzr7Wa1ch3HVeAQRmHiTuTz6/fj7+fsXuOY9INIth79BwAA//+aqrQCCgEAAA=='
+  )
+)
+WHERE error IS NULL
+LIMIT 5;
 ```
 
-Prebuilt binaries cover macOS (Apple silicon), Linux (x86-64 and arm64). `github-auto://` needs an explicit release tag; change `@v0.5.0` to move to a newer release.
+## Documentation
 
-### Other ways to run it
+- **[Orchard: vgi-pprof](https://query.farm/products/orchard/connectors/pprof/)**: every function and table, with examples you can run, and setup for each way to run the worker (release binary, signed Docker image, or your own server).
+- [Catalog reference](https://query.farm/products/orchard/connectors/pprof/#catalog): the full list of functions and tables with their arguments and columns.
+- [Executed notebooks](notebooks/README.md): worked analyses using the published worker.
+- [What is VGI?](https://query.farm/vgi/): the protocol that connects workers like this one to DuckDB.
 
-- **Docker** (the image bundles the worker; needs a container runtime):
-
-  ```sql
-  ATTACH 'pprof' AS pprof (TYPE vgi, LOCATION 'docker://ghcr.io/query-farm/vgi-pprof:0.5.1');
-  ```
-
-- **Manual download.** Download the archive for your platform from the [releases page](https://github.com/Query-farm/vgi-pprof/releases), verify it against its `.sha256` file (a cosign `.cosign.bundle` is published alongside), unpack it, and set `LOCATION` to the path of the extracted worker executable.
-
-### Build from source
-
-To build the worker yourself, see [Build & run](#build--run).
-
-## How pprof maps onto SQL
-
-A pprof file decodes once into the proto's string-table-indexed graph; the worker flattens it
-into the views below. The `src` argument **overloads** on a `VARCHAR` path (which may be a glob),
-a `LIST(VARCHAR)` of paths, or a `BLOB` of inline profile bytes.
-
-| Area | SQL surface |
-| --- | --- |
-| **Flattened stacks** (headline) | `pprof.stacks(src)` → `sample_id`, `value LIST(BIGINT)` (one per value-type), `labels MAP(VARCHAR,VARCHAR)`, `frame LIST(STRUCT(function, filename, line, address))` |
-| **Samples (raw)** | `pprof.samples(src)` → `sample_id`, `location_ids LIST(UBIGINT)`, `value LIST(BIGINT)`, `labels MAP` |
-| **Functions** | `pprof.functions(src)` → `function_id`, `name`, `system_name`, `filename`, `start_line` |
-| **Locations** | `pprof.locations(src)` → `location_id`, `address`, `mapping_id`, `lines LIST(STRUCT(function_id, line))` |
-| **Mappings** | `pprof.mappings(src)` → `mapping_id`, `memory_start`, `memory_limit`, `file_offset`, `filename`, `build_id` |
-| **Metadata** | `pprof.meta(src)` → one row: `sample_types LIST(STRUCT(type, unit))`, `period`, `period_type`, `duration_nanos`, `time_nanos`, `default_sample_type` |
-
-The worker's build version is published as the catalog's `implementation_version` metadata
-(surfaced by `catalog_catalogs()`), not as a scalar function.
-
-Every table also appends two trailing columns: **`file`** (the source path, NULL for a BLOB
-input) and **`error`** (NULL on success).
-
-### Conventions
-
-- **`pprof.stacks` is the 90% view:** pre-resolved frames + per-value-type values in one row,
-  so a flamegraph diff is a `GROUP BY frame … SUM(value)` — no manual location/function join.
-  Frames are leaf-first; inlined frames are expanded in place; an unsymbolized native frame has
-  a NULL `function`/`filename` but keeps its `address`.
-- **Multi-value profiles** (e.g. `alloc_objects` + `alloc_space`) keep `value` as a LIST aligned
-  to `meta.sample_types`; callers index the type they want (`value[2]`).
-- **Id passthrough.** `samples`, `functions`, `locations`, and `mappings` emit the profile's
-  *original* ids verbatim, so they join back together:
-  `samples.location_ids[1] → locations.location_id`, `locations.lines[].function_id →
-  functions.function_id`, `locations.mapping_id → mappings.mapping_id`.
-- **`build_id` on mappings** is emitted verbatim so the addresses of unresolved native frames
-  flow to `vgi-symbols` for addr→symbol resolution (the symbolication loop).
-- **Per-file error capture.** Each file is decoded independently — a missing, zero-byte, or
-  malformed profile yields one **error row** (every data column NULL, `file` + `error` set)
-  rather than aborting the scan. Filter with `WHERE error IS NULL`.
-
-## Build & run
-
-```sh
-cargo build --release                 # builds crates/pprof-{core,worker}
-# DuckDB:
-#   ATTACH 'pprof' (TYPE vgi, LOCATION './target/release/pprof-worker');
-```
-
-The worker is a standalone binary DuckDB launches and talks to over Apache Arrow IPC. It also
-speaks HTTP (`pprof-worker --http`) and a Unix socket (`pprof-worker --unix <sock>`).
-
-## Architecture
-
-Two crates:
-
-- **`pprof-core`** — the pure decode/flatten engine: gunzip (`flate2`) + a `prost`-decoded
-  `profile.proto` → plain Rust row structs. No Arrow or VGI dependency, so all decode
-  correctness is unit-tested directly. The `profile.proto` schema (Google pprof, Apache-2.0) is
-  **vendored** under `crates/pprof-core/proto/` and compiled with `prost-build` (a hermetic
-  `protoc` is supplied by `protoc-bin-vendored`, so no system `protoc` is needed).
-- **`pprof-worker`** — a thin Arrow adapter: `source` resolves the overloaded `src` argument
-  with per-file error capture, `arrow_build` turns the row structs into Arrow columns, and
-  `table`/`scalar` register the seven functions.
-
-## Testing
-
-```sh
-cargo test                # core golden fixtures (one per producer) + proptest no-panic fuzzing
-./run_tests.sh            # haybarn SQLLogic E2E against the built worker (subprocess transport)
-TRANSPORT=http ./run_tests.sh    # …or http / unix
-```
-
-Golden fixtures are produced by `data/generate_fixtures.go` with the canonical
-`google/pprof/profile` library — one per producer shape (Go CPU, Go heap, a multi-value alloc
-profile, and an unsymbolized native profile with build ids) — and committed under `data/`.
-Regenerate with `cd data && go run generate_fixtures.go`.
-
-## Scope / non-goals
-
-**v1:** decode the standard pprof proto (CPU / heap / alloc / mutex / contention — they share the
-schema). **Non-goals:** symbolication (→ `vgi-symbols`), flamegraph *rendering*, writing pprof.
-Distinct format/library from `vgi-perf` (Linux `perf.data`); the two ship in one
-observability / CI-regression bundle but are not merged.
+<p align="center">
+  <a href="https://query.farm/vgi/"><img src="https://query.farm/media-kit/products/vgi/vgi-logo.png" alt="VGI: Vector Gateway Interface" width="160"></a>
+</p>
 
 ## License
 
-MIT — see [LICENSE](LICENSE). The vendored `profile.proto` is Apache-2.0 (Google).
-Copyright 2026 Query Farm LLC — https://query.farm
+MIT, see [LICENSE](LICENSE). Written by [Query.Farm](https://query.farm).
 
-## Notebooks
-
-[Executed SQL walkthrough](notebooks/README.md): decode profile metric slots, compare leaf CPU totals and per-operation values, and preserve both sides of a profile difference.
+Copyright 2026 Query Farm LLC - https://query.farm
